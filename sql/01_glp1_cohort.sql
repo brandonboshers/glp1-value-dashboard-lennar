@@ -13,6 +13,7 @@ WITH GLP1_FILLS_RAW AS (
         RX.DrugName,
         CASE
             WHEN UPPER(RX.DrugName) LIKE '%WEGOVY%' OR UPPER(RX.DrugName) LIKE '%ZEPBOUND%'
+                OR UPPER(RX.DrugName) LIKE '%WEIGHT MNGMT%' OR UPPER(RX.DrugName) LIKE '%WEIGHT MGMT%'
             THEN 'Weight Management'
             ELSE 'Diabetes'  -- All other GLP-1 drugs (Ozempic, Mounjaro, Trulicity, Victoza, Rybelsus, generics)
         END AS DRUG_INDICATION

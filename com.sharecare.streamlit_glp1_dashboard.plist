@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+
+    <key>Label</key>
+    <string>com.sharecare.streamlit_glp1_dashboard</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Library/Frameworks/Python.framework/Versions/3.14/bin/python3</string>
+        <string>-m</string>
+        <string>streamlit</string>
+        <string>run</string>
+        <string>/Users/brandon.boshers/Documents/dev/projects/glp1_value_dashboard/app.py</string>
+        <string>--server.port</string>
+        <string>8502</string>
+        <string>--server.headless</string>
+        <string>true</string>
+        <string>--server.address</string>
+        <string>0.0.0.0</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/brandon.boshers/Documents/dev/projects/glp1_value_dashboard</string>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/brandon.boshers/Library/Logs/glp1-dashboard.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/brandon.boshers/Library/Logs/glp1-dashboard.log</string>
+
+</dict>
+</plist>
