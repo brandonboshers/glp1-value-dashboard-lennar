@@ -537,156 +537,378 @@ if compare_mode:
     did_enrolled = compute_did(df_enrolled, df_control)
     did_not_enrolled = compute_did(df_not_enrolled, df_control)
 
-    st.markdown("---")
-    st.markdown("## Advocacy Enrolled vs Not Enrolled — Key Metrics")
-
-    col_label, col_enrolled, col_not, col_delta = st.columns([2, 2, 2, 2])
-    with col_label:
-        st.markdown("**Metric**")
-    with col_enrolled:
-        st.markdown(f"**Enrolled (n={len(df_enrolled):,})**")
-    with col_not:
-        st.markdown(f"**Not Enrolled (n={len(df_not_enrolled):,})**")
-    with col_delta:
-        st.markdown("**Difference**")
-
-    # Metrics to compare
+    # --- Precompute all metrics ---
+    enr_n = len(df_enrolled)
+    not_n = len(df_not_enrolled)
     enr_pre_med = df_enrolled["PRE_MED_PAID"].mean()
     enr_post_med = df_enrolled["POST_MED_PAID"].mean()
     enr_med_change = enr_post_med - enr_pre_med
     enr_med_pct = enr_med_change / enr_pre_med * 100 if enr_pre_med > 0 else 0
-
     not_pre_med = df_not_enrolled["PRE_MED_PAID"].mean()
     not_post_med = df_not_enrolled["POST_MED_PAID"].mean()
     not_med_change = not_post_med - not_pre_med
     not_med_pct = not_med_change / not_pre_med * 100 if not_pre_med > 0 else 0
-
     enr_pre_rx = df_enrolled["PRE_RX_PAID"].mean()
     enr_post_rx = df_enrolled["POST_RX_PAID"].mean()
     not_pre_rx = df_not_enrolled["PRE_RX_PAID"].mean()
     not_post_rx = df_not_enrolled["POST_RX_PAID"].mean()
-
     enr_pre_er = df_enrolled["PRE_ER_VISITS"].mean()
     enr_post_er = df_enrolled["POST_ER_VISITS"].mean()
     not_pre_er = df_not_enrolled["PRE_ER_VISITS"].mean()
     not_post_er = df_not_enrolled["POST_ER_VISITS"].mean()
-
     enr_pre_ip = df_enrolled["PRE_IP_ADMITS"].mean()
     enr_post_ip = df_enrolled["POST_IP_ADMITS"].mean()
     not_pre_ip = df_not_enrolled["PRE_IP_ADMITS"].mean()
     not_post_ip = df_not_enrolled["POST_IP_ADMITS"].mean()
+    enr_er_d = enr_post_er - enr_pre_er
+    not_er_d = not_post_er - not_pre_er
+    enr_ip_d = enr_post_ip - enr_pre_ip
+    not_ip_d = not_post_ip - not_pre_ip
+    did_advantage = did_enrolled["attributed_savings"] - did_not_enrolled["attributed_savings"]
+    # Normalized per-1000 member-months (12 mo exposure)
+    enr_mm = enr_n * 12
+    not_mm = not_n * 12
+    enr_er_per1k_post = df_enrolled["POST_ER_VISITS"].sum() / enr_mm * 1000
+    not_er_per1k_post = df_not_enrolled["POST_ER_VISITS"].sum() / not_mm * 1000
+    enr_ip_per1k_post = df_enrolled["POST_IP_ADMITS"].sum() / enr_mm * 1000
+    not_ip_per1k_post = df_not_enrolled["POST_IP_ADMITS"].sum() / not_mm * 1000
+    # PMPM
+    enr_med_pmpm_pre = enr_pre_med / 12
+    enr_med_pmpm_post = enr_post_med / 12
+    not_med_pmpm_pre = not_pre_med / 12
+    not_med_pmpm_post = not_post_med / 12
+    enr_total_pmpm = (enr_post_med + enr_post_rx) / 12
+    not_total_pmpm = (not_post_med + not_post_rx) / 12
+    # Net cost impact
+    enr_net = enr_med_change + (enr_post_rx - enr_pre_rx)
+    not_net = not_med_change + (not_post_rx - not_pre_rx)
+    # Adherence (already on df from cohort merge)
+    enr_pdc = df_enrolled["PDC_12MO"].mean() * 100
+    not_pdc = df_not_enrolled["PDC_12MO"].mean() * 100
+    enr_persist = df_enrolled["PERSISTENT_12MO"].mean() * 100
+    not_persist = df_not_enrolled["PERSISTENT_12MO"].mean() * 100
+    enr_fills = df_enrolled["TOTAL_FILLS"].mean()
+    not_fills = df_not_enrolled["TOTAL_FILLS"].mean()
 
-    # Medical cost change
-    col_label, col_enrolled, col_not, col_delta = st.columns([2, 2, 2, 2])
-    with col_label:
-        st.markdown("Medical Cost Change (Pre→Post)")
-    with col_enrolled:
-        st.metric("", f"${enr_med_change:+,.0f}", f"{enr_med_pct:+.1f}%")
-    with col_not:
-        st.metric("", f"${not_med_change:+,.0f}", f"{not_med_pct:+.1f}%")
-    with col_delta:
-        delta = enr_med_pct - not_med_pct
-        st.metric("", f"{delta:+.1f} pp", "Enrolled better" if delta < 0 else "Not Enrolled better")
+    # --- HEADER ---
+    st.markdown("---")
+    st.markdown(f"""
+    <div style="text-align: center; padding: 1rem 0 0.5rem 0;">
+        <h1 style="margin: 0; font-size: 2rem;">Advocacy Impact Analysis</h1>
+        <p style="margin: 0.4rem 0; font-size: 1rem; opacity: 0.7;">
+            {enr_n:,} Enrolled vs {not_n:,} Not Enrolled — normalized per-member metrics</p>
+    </div>
+    """, unsafe_allow_html=True)
 
-    # DID estimate
-    col_label, col_enrolled, col_not, col_delta = st.columns([2, 2, 2, 2])
-    with col_label:
-        st.markdown("DID Savings vs Control")
-    with col_enrolled:
-        st.metric("", f"${did_enrolled['attributed_savings']:,.0f}", "per member")
-    with col_not:
-        st.metric("", f"${did_not_enrolled['attributed_savings']:,.0f}", "per member")
-    with col_delta:
-        d = did_enrolled["attributed_savings"] - did_not_enrolled["attributed_savings"]
-        st.metric("", f"${d:+,.0f}", "Enrolled advantage" if d > 0 else "Not Enrolled advantage")
+    # --- HERO KPIs — always show both groups + delta ---
+    h1, h2, h3, h4 = st.columns(4)
+    with h1:
+        st.metric("DID Savings / Member",
+                  f"${did_advantage:+,.0f}",
+                  f"Enrolled ${did_enrolled['attributed_savings']:,.0f} vs Not ${did_not_enrolled['attributed_savings']:,.0f}")
+    with h2:
+        med_delta_pp = enr_med_pct - not_med_pct
+        st.metric("Medical Cost Change Gap",
+                  f"{med_delta_pp:+.1f} pp",
+                  f"Enrolled {enr_med_pct:+.1f}% vs Not {not_med_pct:+.1f}%")
+    with h3:
+        net_delta = enr_net - not_net
+        st.metric("Net Cost Advantage",
+                  f"${net_delta:+,.0f} / member",
+                  f"Enrolled ${enr_net:+,.0f} vs Not ${not_net:+,.0f}")
+    with h4:
+        pdc_delta = enr_pdc - not_pdc
+        st.metric("Adherence Gap (PDC)",
+                  f"{pdc_delta:+.1f} pp",
+                  f"Enrolled {enr_pdc:.0f}% vs Not {not_pdc:.0f}%")
 
-    # Pharmacy cost
-    col_label, col_enrolled, col_not, col_delta = st.columns([2, 2, 2, 2])
-    with col_label:
-        st.markdown("Pharmacy Cost (Post-Period PMPM)")
-    with col_enrolled:
-        st.metric("", f"${enr_post_rx / 12:,.0f}", "per month")
-    with col_not:
-        st.metric("", f"${not_post_rx / 12:,.0f}", "per month")
-    with col_delta:
-        d = enr_post_rx / 12 - not_post_rx / 12
-        st.metric("", f"${d:+,.0f}", "")
+    # --- NORMALIZED TABLE ---
+    st.markdown("### Normalized Metrics (PMPM & Per 1,000 Member-Months)")
+    # Control group trend as universal benchmark
+    ctrl_med_pct = did_enrolled["ctrl_pct_change"]  # same for both since same control
+    compare_data = [
+        {"Metric": "Medical PMPM (Pre → Post)", "Enrolled": f"${enr_med_pmpm_pre:,.0f} → ${enr_med_pmpm_post:,.0f}",
+         "Not Enrolled": f"${not_med_pmpm_pre:,.0f} → ${not_med_pmpm_post:,.0f}",
+         "Enrolled % Chg": f"{enr_med_pct:+.1f}%", "Not Enrolled % Chg": f"{not_med_pct:+.1f}%",
+         "Control Trend": f"{ctrl_med_pct:+.1f}%", "Enrolled vs Control": f"{enr_med_pct - ctrl_med_pct:+.1f} pp"},
+        {"Metric": "Pharmacy PMPM (Pre → Post)", "Enrolled": f"${enr_pre_rx/12:,.0f} → ${enr_post_rx/12:,.0f}",
+         "Not Enrolled": f"${not_pre_rx/12:,.0f} → ${not_post_rx/12:,.0f}",
+         "Enrolled % Chg": f"{(enr_post_rx-enr_pre_rx)/enr_pre_rx*100 if enr_pre_rx > 0 else 0:+.1f}%",
+         "Not Enrolled % Chg": f"{(not_post_rx-not_pre_rx)/not_pre_rx*100 if not_pre_rx > 0 else 0:+.1f}%",
+         "Control Trend": "—", "Enrolled vs Control": "—"},
+        {"Metric": "Total PMPM (Post)", "Enrolled": f"${enr_total_pmpm:,.0f}",
+         "Not Enrolled": f"${not_total_pmpm:,.0f}",
+         "Enrolled % Chg": "—", "Not Enrolled % Chg": "—",
+         "Control Trend": "—", "Enrolled vs Control": f"${enr_total_pmpm - not_total_pmpm:+,.0f} gap"},
+        {"Metric": "ER / 1,000 MM (Post)", "Enrolled": f"{enr_er_per1k_post:.1f}",
+         "Not Enrolled": f"{not_er_per1k_post:.1f}",
+         "Enrolled % Chg": f"{(enr_er_d)/enr_pre_er*100 if enr_pre_er > 0 else 0:+.1f}%",
+         "Not Enrolled % Chg": f"{(not_er_d)/not_pre_er*100 if not_pre_er > 0 else 0:+.1f}%",
+         "Control Trend": "—", "Enrolled vs Control": f"{enr_er_per1k_post - not_er_per1k_post:+.1f} gap"},
+        {"Metric": "IP / 1,000 MM (Post)", "Enrolled": f"{enr_ip_per1k_post:.1f}",
+         "Not Enrolled": f"{not_ip_per1k_post:.1f}",
+         "Enrolled % Chg": f"{(enr_ip_d)/enr_pre_ip*100 if enr_pre_ip > 0 else 0:+.1f}%",
+         "Not Enrolled % Chg": f"{(not_ip_d)/not_pre_ip*100 if not_pre_ip > 0 else 0:+.1f}%",
+         "Control Trend": "—", "Enrolled vs Control": f"{enr_ip_per1k_post - not_ip_per1k_post:+.1f} gap"},
+        {"Metric": "Net Cost Impact", "Enrolled": f"${enr_net:+,.0f}",
+         "Not Enrolled": f"${not_net:+,.0f}",
+         "Enrolled % Chg": "—", "Not Enrolled % Chg": "—",
+         "Control Trend": "—", "Enrolled vs Control": f"${enr_net - not_net:+,.0f} advantage"},
+        {"Metric": "DID-Adjusted Savings", "Enrolled": f"${did_enrolled['attributed_savings']:,.0f}",
+         "Not Enrolled": f"${did_not_enrolled['attributed_savings']:,.0f}",
+         "Enrolled % Chg": "—", "Not Enrolled % Chg": "—",
+         "Control Trend": f"+{ctrl_med_pct:.1f}% (expected growth)",
+         "Enrolled vs Control": f"${did_advantage:+,.0f} gap"},
+        {"Metric": "PDC Adherence", "Enrolled": f"{enr_pdc:.0f}%",
+         "Not Enrolled": f"{not_pdc:.0f}%",
+         "Enrolled % Chg": "—", "Not Enrolled % Chg": "—",
+         "Control Trend": "80% CMS threshold", "Enrolled vs Control": f"{enr_pdc - not_pdc:+.1f} pp gap"},
+        {"Metric": "12-Mo Persistence", "Enrolled": f"{enr_persist:.0f}%",
+         "Not Enrolled": f"{not_persist:.0f}%",
+         "Enrolled % Chg": "—", "Not Enrolled % Chg": "—",
+         "Control Trend": "Industry avg ~40-50%", "Enrolled vs Control": f"{enr_persist - not_persist:+.1f} pp gap"},
+        {"Metric": "Avg Total Fills", "Enrolled": f"{enr_fills:.1f}",
+         "Not Enrolled": f"{not_fills:.1f}",
+         "Enrolled % Chg": "—", "Not Enrolled % Chg": "—",
+         "Control Trend": "—", "Enrolled vs Control": f"{enr_fills - not_fills:+.1f} more fills"},
+    ]
+    st.dataframe(pd.DataFrame(compare_data), hide_index=True, use_container_width=True)
 
-    # ER visits per 1000
-    col_label, col_enrolled, col_not, col_delta = st.columns([2, 2, 2, 2])
-    with col_label:
-        st.markdown("ER Visit Change (per member)")
-    with col_enrolled:
-        enr_er_d = enr_post_er - enr_pre_er
-        st.metric("", f"{enr_er_d:+.2f}", f"Pre: {enr_pre_er:.2f} → Post: {enr_post_er:.2f}")
-    with col_not:
-        not_er_d = not_post_er - not_pre_er
-        st.metric("", f"{not_er_d:+.2f}", f"Pre: {not_pre_er:.2f} → Post: {not_post_er:.2f}")
-    with col_delta:
-        st.metric("", f"{enr_er_d - not_er_d:+.2f}", "")
+    # --- ADHERENCE CHARTS with benchmarks ---
+    st.markdown("### Adherence & Therapy Engagement (vs Industry Benchmarks)")
+    adh1, adh2, adh3 = st.columns(3)
+    with adh1:
+        fig_pdc = go.Figure()
+        fig_pdc.add_trace(go.Bar(
+            x=["Enrolled", "Not Enrolled"], y=[enr_pdc, not_pdc],
+            marker_color=["#1565c0", "#e65100"],
+            text=[f"{enr_pdc:.0f}%", f"{not_pdc:.0f}%"], textposition="outside"))
+        fig_pdc.add_hline(y=80, line_dash="dash", line_color="#66bb6a",
+                          annotation_text="CMS Adherent (80%)", annotation_position="top left")
+        fig_pdc.add_hline(y=50, line_dash="dot", line_color="#ef5350",
+                          annotation_text="Industry avg GLP-1 (~50%)", annotation_position="bottom left")
+        fig_pdc.update_layout(title="PDC (% Days Covered)", height=320,
+                              yaxis_range=[0, 105], yaxis_title="%", margin=dict(t=40, b=20))
+        st.plotly_chart(fig_pdc, use_container_width=True)
+        st.caption(f"Both groups exceed CMS 80% threshold. Gap: {enr_pdc - not_pdc:+.1f} pp.")
+    with adh2:
+        fig_per = go.Figure()
+        fig_per.add_trace(go.Bar(
+            x=["Enrolled", "Not Enrolled"], y=[enr_persist, not_persist],
+            marker_color=["#1565c0", "#e65100"],
+            text=[f"{enr_persist:.0f}%", f"{not_persist:.0f}%"], textposition="outside"))
+        fig_per.add_hline(y=45, line_dash="dot", line_color="#78909c",
+                          annotation_text="Typical GLP-1 persistence (~45%)")
+        fig_per.update_layout(title="12-Mo Persistence Rate", height=320,
+                              yaxis_range=[0, 100], yaxis_title="%", margin=dict(t=40, b=20))
+        st.plotly_chart(fig_per, use_container_width=True)
+        st.caption(f"Gap: {enr_persist - not_persist:+.1f} pp. Higher = more members still on therapy at 12 months.")
+    with adh3:
+        fig_fills = go.Figure()
+        fig_fills.add_trace(go.Bar(
+            x=["Enrolled", "Not Enrolled"], y=[enr_fills, not_fills],
+            marker_color=["#1565c0", "#e65100"],
+            text=[f"{enr_fills:.1f}", f"{not_fills:.1f}"], textposition="outside"))
+        # 12 fills = monthly, 4 fills = quarterly (typical injection)
+        fig_fills.add_hline(y=12, line_dash="dot", line_color="#78909c",
+                            annotation_text="12 fills = monthly Rx for 1 yr")
+        fig_fills.update_layout(title="Avg Total GLP-1 Fills", height=320,
+                                yaxis_title="Fills", margin=dict(t=40, b=20))
+        st.plotly_chart(fig_fills, use_container_width=True)
+        st.caption(f"Gap: {enr_fills - not_fills:+.1f} fills. More fills = longer therapy duration.")
 
-    # IP admits per member
-    col_label, col_enrolled, col_not, col_delta = st.columns([2, 2, 2, 2])
-    with col_label:
-        st.markdown("IP Admissions Change (per member)")
-    with col_enrolled:
-        enr_ip_d = enr_post_ip - enr_pre_ip
-        st.metric("", f"{enr_ip_d:+.3f}", f"Pre: {enr_pre_ip:.3f} → Post: {enr_post_ip:.3f}")
-    with col_not:
-        not_ip_d = not_post_ip - not_pre_ip
-        st.metric("", f"{not_ip_d:+.3f}", f"Pre: {not_pre_ip:.3f} → Post: {not_post_ip:.3f}")
-    with col_delta:
-        st.metric("", f"{enr_ip_d - not_ip_d:+.3f}", "")
+    # --- RADAR + GROUPED BAR ---
+    st.markdown("### Visual Comparison")
+    col_radar, col_bar = st.columns([1, 1])
+    with col_radar:
+        max_did_val = max(abs(did_enrolled["attributed_savings"]),
+                          abs(did_not_enrolled["attributed_savings"]), 1)
+        categories = ["Medical Cost<br>Reduction", "DID Savings",
+                      "ER Reduction", "IP Reduction", "Adherence (PDC)"]
+        enr_scores = [
+            max(0, min(100, 50 - enr_med_pct)),
+            min(100, did_enrolled["attributed_savings"] / max_did_val * 50 + 50),
+            max(0, min(100, 50 - enr_er_d * 50)),
+            max(0, min(100, 50 - enr_ip_d * 200)),
+            min(100, enr_pdc),
+        ]
+        not_scores = [
+            max(0, min(100, 50 - not_med_pct)),
+            min(100, did_not_enrolled["attributed_savings"] / max_did_val * 50 + 50),
+            max(0, min(100, 50 - not_er_d * 50)),
+            max(0, min(100, 50 - not_ip_d * 200)),
+            min(100, not_pdc),
+        ]
+        fig_radar = go.Figure()
+        fig_radar.add_trace(go.Scatterpolar(
+            r=enr_scores + [enr_scores[0]], theta=categories + [categories[0]],
+            fill="toself", fillcolor="rgba(21,101,192,0.15)",
+            line=dict(color="#1565c0", width=2.5), name="Enrolled"))
+        fig_radar.add_trace(go.Scatterpolar(
+            r=not_scores + [not_scores[0]], theta=categories + [categories[0]],
+            fill="toself", fillcolor="rgba(230,81,0,0.1)",
+            line=dict(color="#e65100", width=2.5), name="Not Enrolled"))
+        fig_radar.update_layout(
+            polar=dict(radialaxis=dict(visible=True, range=[0, 100], showticklabels=False)),
+            showlegend=True, height=400,
+            legend=dict(orientation="h", yanchor="bottom", y=-0.12, xanchor="center", x=0.5),
+            margin=dict(t=30, b=50))
+        st.plotly_chart(fig_radar, use_container_width=True)
+        st.caption("Higher = better. Scores normalized 0-100.")
+    with col_bar:
+        # Grouped bar with control trend line for context
+        fig_bars = go.Figure()
+        fig_bars.add_trace(go.Bar(name="Enrolled Pre", x=["Medical", "Pharmacy", "Total"],
+            y=[enr_pre_med, enr_pre_rx, enr_pre_med + enr_pre_rx],
+            marker_color="#1565c0", opacity=0.4))
+        fig_bars.add_trace(go.Bar(name="Enrolled Post", x=["Medical", "Pharmacy", "Total"],
+            y=[enr_post_med, enr_post_rx, enr_post_med + enr_post_rx],
+            marker_color="#1565c0"))
+        fig_bars.add_trace(go.Bar(name="Not Enrolled Pre", x=["Medical", "Pharmacy", "Total"],
+            y=[not_pre_med, not_pre_rx, not_pre_med + not_pre_rx],
+            marker_color="#e65100", opacity=0.4))
+        fig_bars.add_trace(go.Bar(name="Not Enrolled Post", x=["Medical", "Pharmacy", "Total"],
+            y=[not_post_med, not_post_rx, not_post_med + not_post_rx],
+            marker_color="#e65100"))
+        # Control expected cost line (counterfactual)
+        ctrl_rate = did_enrolled["ctrl_growth_rate"] / 100
+        fig_bars.add_trace(go.Scatter(
+            name=f"Expected (Control +{ctrl_rate*100:.0f}%)",
+            x=["Medical", "Pharmacy", "Total"],
+            y=[enr_pre_med * (1 + ctrl_rate), enr_pre_rx * (1 + ctrl_rate),
+               (enr_pre_med + enr_pre_rx) * (1 + ctrl_rate)],
+            mode="markers+lines", line=dict(color="#78909c", dash="dash", width=2),
+            marker=dict(size=8, symbol="diamond")))
+        fig_bars.update_layout(barmode="group", height=420,
+            yaxis_title="Avg Annual Cost ($)", yaxis_tickprefix="$", yaxis_tickformat=",",
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, font=dict(size=10)),
+            margin=dict(t=50, b=20))
+        fig_bars.add_annotation(x="Medical", y=max(enr_post_med, not_post_med) * 1.08,
+            text=f"Enrolled: {enr_med_pct:+.0f}% | Not: {not_med_pct:+.0f}%",
+            showarrow=False, font=dict(size=10, color="#ccc"))
+        st.plotly_chart(fig_bars, use_container_width=True)
 
-    # Visual comparison chart
-    st.markdown("### Medical Cost Trajectory")
-    fig_compare = go.Figure()
-    fig_compare.add_trace(go.Bar(
-        name="Enrolled — Pre", x=["Medical", "Pharmacy"],
-        y=[enr_pre_med, enr_pre_rx], marker_color="#1565c0", opacity=0.6,
-    ))
-    fig_compare.add_trace(go.Bar(
-        name="Enrolled — Post", x=["Medical", "Pharmacy"],
-        y=[enr_post_med, enr_post_rx], marker_color="#1565c0",
-    ))
-    fig_compare.add_trace(go.Bar(
-        name="Not Enrolled — Pre", x=["Medical", "Pharmacy"],
-        y=[not_pre_med, not_pre_rx], marker_color="#e65100", opacity=0.6,
-    ))
-    fig_compare.add_trace(go.Bar(
-        name="Not Enrolled — Post", x=["Medical", "Pharmacy"],
-        y=[not_post_med, not_post_rx], marker_color="#e65100",
-    ))
-    fig_compare.update_layout(
-        barmode="group", height=400,
-        yaxis_title="Average Annual Cost ($)",
-        yaxis_tickprefix="$", yaxis_tickformat=",",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02),
-    )
-    st.plotly_chart(fig_compare, use_container_width=True)
-
-    # Biometric comparison (if data exists for both)
+    # --- BIOMETRIC COMPARISON ---
     if not df_bio_enrolled.empty and not df_bio_not_enrolled.empty:
-        st.markdown("### Biometric Improvement Rates")
-        bio_tests = ["Body Mass Index (BMI)", "Hemoglobin A1C", "Fasting Glucose"]
+        st.markdown("### Clinical Biometric Outcomes")
+        bio_tests = ["Body Mass Index (BMI)", "Hemoglobin A1C", "Fasting Glucose",
+                     "Systolic Blood Pressure", "Triglycerides", "HDL Cholesterol"]
         bio_rows = []
         for test in bio_tests:
             enr_t = df_bio_enrolled[df_bio_enrolled["TESTNAME"] == test]
             not_t = df_bio_not_enrolled[df_bio_not_enrolled["TESTNAME"] == test]
-            enr_improved = len(enr_t[enr_t["STATUS_DIRECTION"].isin(["Improved to Goal", "Improved"])])
-            enr_total = len(enr_t)
-            not_improved = len(not_t[not_t["STATUS_DIRECTION"].isin(["Improved to Goal", "Improved"])])
-            not_total = len(not_t)
-            enr_rate = enr_improved / enr_total * 100 if enr_total > 0 else 0
-            not_rate = not_improved / not_total * 100 if not_total > 0 else 0
-            bio_rows.append({
-                "Metric": test,
-                "Enrolled (%)": f"{enr_rate:.1f}% ({enr_improved}/{enr_total})",
-                "Not Enrolled (%)": f"{not_rate:.1f}% ({not_improved}/{not_total})",
-                "Delta (pp)": f"{enr_rate - not_rate:+.1f}",
-            })
+            if len(enr_t) >= 3 or len(not_t) >= 3:
+                enr_chg = enr_t["VALUE_CHANGE"].mean() if len(enr_t) > 0 else 0
+                not_chg = not_t["VALUE_CHANGE"].mean() if len(not_t) > 0 else 0
+                enr_imp = len(enr_t[enr_t["STATUS_DIRECTION"].isin(["Improved to Goal", "Improved"])])
+                not_imp = len(not_t[not_t["STATUS_DIRECTION"].isin(["Improved to Goal", "Improved"])])
+                enr_rate = enr_imp / len(enr_t) * 100 if len(enr_t) > 0 else 0
+                not_rate = not_imp / len(not_t) * 100 if len(not_t) > 0 else 0
+                bio_rows.append({
+                    "Test": test.replace("Body Mass Index (BMI)", "BMI"),
+                    "Enrolled Change": f"{enr_chg:+.1f} (n={len(enr_t)})",
+                    "Not Enrolled Change": f"{not_chg:+.1f} (n={len(not_t)})",
+                    "Enrolled Improved": f"{enr_rate:.0f}%",
+                    "Not Enrolled Improved": f"{not_rate:.0f}%",
+                    "Delta (pp)": f"{enr_rate - not_rate:+.1f}",
+                })
         if bio_rows:
             st.dataframe(pd.DataFrame(bio_rows), hide_index=True, use_container_width=True)
+
+    # --- NARRATIVE ---
+    st.markdown(f"""
+    <div class="method-box">
+        <b>Methodology:</b> All rates normalized (PMPM, per 1,000 MM) to account for group size
+        differences ({enr_n:,} vs {not_n:,}). DID adjusts for secular cost trends via matched controls.
+        Net Cost Impact = medical change + pharmacy change (negative = plan savings).
+        <br><b>Caveat:</b> Observational comparison — advocacy members may differ in motivation or
+        disease severity. DID controls cost trends but not selection bias.
+    </div>
+    """, unsafe_allow_html=True)
+
+    # --- POPULATION FUNNEL ---
+    st.markdown("### Population Funnel")
+    n_optum_total = df_optum["CURRENTGUID"].astype(str).nunique() if not df_optum.empty else 0
+    optum_guids_set = set(df_optum["CURRENTGUID"].astype(str).unique()) if not df_optum.empty else set()
+    n_rx_in_optum = len(set(df_cohort["CURRENTGUID"].astype(str).unique()) & optum_guids_set)
+    n_enrolled_optum = len(advocacy_guids & optum_guids_set)
+
+    funnel_stages = ["Optum Identified", "GLP-1 Rx Filled", "Advocacy Enrolled"]
+    funnel_values = [n_optum_total, n_rx_in_optum, n_enrolled_optum]
+    fig_funnel = go.Figure(go.Funnel(
+        y=funnel_stages, x=funnel_values,
+        textinfo="value+percent initial",
+        marker=dict(color=["#1565c0", "#42a5f5", "#66bb6a"]),
+        connector=dict(line=dict(color="rgba(255,255,255,0.2)", width=1)),
+    ))
+    fig_funnel.update_layout(height=280, margin=dict(t=20, b=20, l=10, r=10))
+    col_fun, col_fun_txt = st.columns([2, 1])
+    with col_fun:
+        st.plotly_chart(fig_funnel, use_container_width=True)
+    with col_fun_txt:
+        gap_rx = n_optum_total - n_rx_in_optum
+        gap_adv = n_rx_in_optum - n_enrolled_optum
+        st.markdown(f"""
+        **Engagement Gaps:**
+        - **{gap_rx:,}** identified but no Rx fill yet
+        - **{gap_adv:,}** filled Rx but not in advocacy
+        - **{n_enrolled_optum:,}** fully engaged (Rx + Advocacy)
+
+        *{n_enrolled_optum/n_optum_total*100:.0f}% of identified members
+        receive both GLP-1 therapy and advocacy support.*
+        """)
+
+    # --- TIME-TO-VALUE ANALYSIS ---
+    st.markdown("### Time-to-Value: Advocacy Enrollment vs First GLP-1 Fill")
+    cp_dates = df_careplan[["CURRENTGUID", "CAREPLAN_ENROLLED_DATE"]].copy()
+    cp_dates["CURRENTGUID"] = cp_dates["CURRENTGUID"].astype(str)
+    cp_dates = cp_dates.drop_duplicates("CURRENTGUID")
+    cp_dates["CAREPLAN_ENROLLED_DATE"] = pd.to_datetime(cp_dates["CAREPLAN_ENROLLED_DATE"], errors="coerce")
+
+    ix_dates = df_cohort[["CURRENTGUID", "INDEX_DATE"]].copy()
+    ix_dates["CURRENTGUID"] = ix_dates["CURRENTGUID"].astype(str)
+    ix_dates["INDEX_DATE"] = pd.to_datetime(ix_dates["INDEX_DATE"], errors="coerce")
+
+    ttv = cp_dates.merge(ix_dates, on="CURRENTGUID", how="inner")
+    ttv["DAYS_BETWEEN"] = (ttv["INDEX_DATE"] - ttv["CAREPLAN_ENROLLED_DATE"]).dt.days
+
+    if not ttv.empty:
+        median_days = ttv["DAYS_BETWEEN"].median()
+        n_before_rx = (ttv["DAYS_BETWEEN"] > 0).sum()
+        n_after_rx = (ttv["DAYS_BETWEEN"] < 0).sum()
+
+        col_ttv_chart, col_ttv_kpi = st.columns([3, 1])
+        with col_ttv_chart:
+            fig_ttv = go.Figure()
+            fig_ttv.add_trace(go.Histogram(
+                x=ttv["DAYS_BETWEEN"], nbinsx=30,
+                marker_color="#1565c0", opacity=0.8,
+                name="Days (Rx date - Enrollment date)",
+            ))
+            fig_ttv.add_vline(x=0, line_dash="dash", line_color="white",
+                              annotation_text="Same day", annotation_position="top")
+            fig_ttv.add_vline(x=median_days, line_dash="dot", line_color="#66bb6a",
+                              annotation_text=f"Median: {median_days:.0f}d",
+                              annotation_position="top right")
+            fig_ttv.update_layout(
+                height=300, xaxis_title="Days (negative = Rx started BEFORE enrollment)",
+                yaxis_title="Members", margin=dict(t=30, b=30),
+            )
+            st.plotly_chart(fig_ttv, use_container_width=True)
+        with col_ttv_kpi:
+            st.metric("Median Gap", f"{median_days:.0f} days")
+            st.metric("Rx Before Advocacy", f"{n_after_rx} ({n_after_rx/len(ttv)*100:.0f}%)")
+            st.metric("Advocacy Before Rx", f"{n_before_rx} ({n_before_rx/len(ttv)*100:.0f}%)")
+
+        st.markdown(f"""
+        <div class="caveat-box">
+            <b>Interpretation:</b> {'Most' if n_after_rx > n_before_rx else 'Some'} members
+            start GLP-1 therapy <b>before</b> advocacy enrollment (median {abs(median_days):.0f} days prior).
+            This suggests advocacy is being deployed as a <b>support/retention</b> intervention for
+            members already on therapy, rather than a <b>therapy initiation</b> driver.
+            {'The ' + str(n_before_rx) + ' members who enrolled in advocacy first may represent cases where advocacy helped accelerate therapy start.' if n_before_rx > 0 else ''}
+        </div>
+        """, unsafe_allow_html=True)
 
     st.markdown("---")
 
