@@ -184,7 +184,9 @@ def run_sql(filename: str, params: dict) -> pd.DataFrame:
                    "PERSISTENCE_COHORT", "COHORT_TYPE", "DRUG_INDICATION",
                    "LAST_FILL_DATE", "TESTNAME", "PRE_STATUS", "POST_STATUS",
                    "STATUS_DIRECTION", "PRE_DOS", "POST_DOS", "GENDER",
-                   "AGE_BAND", "COST_QUARTILE"}
+                   "AGE_BAND", "COST_QUARTILE", "CAREPLAN_TYPE",
+                   "CAREPLAN_ENROLLED_DATE", "CAREPLAN_STATUS",
+                   "SSO_ID", "RELATIONSHIP", "MIN_DATE_RECEIVED", "MAX_DATE_RECEIVED"}
     for col in df.columns:
         if col not in non_numeric:
             try:
@@ -201,14 +203,16 @@ def load_or_query(csv_name: str, sql_file: str, params: dict, force_refresh: boo
     csv_path = DATA_DIR / csv_name
     if csv_path.exists() and not force_refresh:
         logger.info(f"Loading from cache: {csv_name}")
-        df = pd.read_csv(csv_path)
+        df = pd.read_csv(csv_path, dtype={"CURRENTGUID": str, "GUID": str})
         df.columns = [c.upper() for c in df.columns]
         # Coerce numerics on reload too
         non_numeric = {"CURRENTGUID", "GUID", "INDEX_DATE", "PRIMARY_INDICATION",
                        "PERSISTENCE_COHORT", "COHORT_TYPE", "DRUG_INDICATION",
                        "LAST_FILL_DATE", "TESTNAME", "PRE_STATUS", "POST_STATUS",
                        "STATUS_DIRECTION", "PRE_DOS", "POST_DOS", "GENDER",
-                       "AGE_BAND", "COST_QUARTILE"}
+                       "AGE_BAND", "COST_QUARTILE", "CAREPLAN_TYPE",
+                       "CAREPLAN_ENROLLED_DATE", "CAREPLAN_STATUS",
+                       "SSO_ID", "RELATIONSHIP", "MIN_DATE_RECEIVED", "MAX_DATE_RECEIVED"}
         for col in df.columns:
             if col not in non_numeric:
                 try:
@@ -221,6 +225,10 @@ def load_or_query(csv_name: str, sql_file: str, params: dict, force_refresh: boo
     else:
         logger.info(f"Querying Vertica for: {csv_name}")
         df = run_sql(sql_file, params)
+        # Ensure GUIDs are stored as strings in CSV (avoid scientific notation)
+        for id_col in ["CURRENTGUID", "GUID"]:
+            if id_col in df.columns:
+                df[id_col] = df[id_col].astype(str)
         df.to_csv(csv_path, index=False)
         logger.info(f"Saved {len(df)} rows to {csv_name}")
         return df
@@ -263,6 +271,22 @@ def load_engagement(customer_id, index_start, index_end, force_refresh=False):
     return load_or_query(
         f"engagement_{customer_id}.csv", "06_engagement.sql",
         {"CUSTOMERID": customer_id, "INDEX_START": index_start, "INDEX_END": index_end},
+        force_refresh=force_refresh,
+    )
+
+
+def load_careplan_enrolled(customer_id, force_refresh=False):
+    return load_or_query(
+        f"careplan_{customer_id}.csv", "08_careplan_enrolled.sql",
+        {},
+        force_refresh=force_refresh,
+    )
+
+
+def load_optum_population(customer_id, force_refresh=False):
+    return load_or_query(
+        f"optum_population_{customer_id}.csv", "09_optum_population.sql",
+        {},
         force_refresh=force_refresh,
     )
 
@@ -342,8 +366,8 @@ with st.sidebar:
     # Hardcoded parameters (data refreshed via CLI when needed)
     customer_id = "ER_LENNAR"
     index_start_str = "2022-01-01"
-    index_end_str = "2025-07-01"
-    pseudo_index = "2023-10-01"
+    index_end_str = "2026-08-01"
+    pseudo_index = "2024-04-01"
 
     st.markdown(f"**Customer:** {customer_id}")
     st.markdown(f"**Index Window:** {index_start_str} to {index_end_str}")
@@ -355,6 +379,7 @@ with st.sidebar:
     - Pharmacy claims (PaidAmt)
     - Biometric screenings (labs)
     - NDC therapeutic classification
+    - Advocacy Care Plans (CP_CAREPLANS_MEMBER_VW)
 
     **Methodology**
     - Difference-in-Differences
@@ -362,6 +387,28 @@ with st.sidebar:
     - Per-1000 normalization
     - PDC adherence (CMS standard)
     """)
+
+    st.markdown("---")
+    advocacy_filter = st.radio(
+        "Advocacy Care Plan",
+        options=["All Members", "Enrolled", "Not Enrolled", "Compare"],
+        index=0,
+        help=(
+            "Filter GLP-1 members by Advocacy Care Plan enrollment status. "
+            "'Enrolled' = members identified in the Optum GLP-1 file who were "
+            "enrolled in an Advocacy care plan (Clinical Coordination, Case "
+            "Management, etc.) since 2024-01-01 with Active/Completed/Not Completed "
+            "status. 'Compare' shows Enrolled vs Not Enrolled side-by-side."
+        ),
+    )
+    if advocacy_filter != "All Members":
+        st.caption(
+            "Note: The enrolled count here reflects members who appear in BOTH "
+            "the Optum advocacy file AND have a confirmed GLP-1 Rx fill in claims. "
+            "Some Optum-identified members may not match because: (1) their Rx is "
+            "filled through a PBM not captured in DHS claims, (2) they were identified "
+            "but haven't started therapy yet, or (3) GUID mismatches between systems."
+        )
 
 # ---------------------------------------------------------------------------
 # Load all data (from CSV cache or Vertica)
@@ -372,6 +419,8 @@ try:
     df_control = load_control_claims(customer_id, index_start_str, index_end_str, pseudo_index)
     df_bio = load_biometrics(customer_id, index_start_str, index_end_str)
     df_engagement = load_engagement(customer_id, index_start_str, index_end_str)
+    df_careplan = load_careplan_enrolled(customer_id)
+    df_optum = load_optum_population(customer_id)
 except Exception as e:
     st.error(f"Error loading data: {e}")
     logger.exception("Data load failed")
@@ -415,7 +464,34 @@ df_bio = df_bio.merge(
     on="CURRENTGUID", how="left"
 )
 
-# No filters applied — show all members
+# ---------------------------------------------------------------------------
+# Apply Advocacy Care Plan filter
+# ---------------------------------------------------------------------------
+advocacy_guids = set()
+if not df_careplan.empty:
+    advocacy_guids = set(df_careplan["CURRENTGUID"].astype(str).unique())
+
+# Track total cohort size before filtering (for banner context)
+n_total_cohort = len(df_merged)
+n_advocacy_enrolled = len(df_merged[df_merged["CURRENTGUID"].astype(str).isin(advocacy_guids)])
+n_advocacy_not_enrolled = n_total_cohort - n_advocacy_enrolled
+
+# For Compare mode, keep both splits available
+compare_mode = (advocacy_filter == "Compare")
+if compare_mode:
+    df_enrolled = df_merged[df_merged["CURRENTGUID"].astype(str).isin(advocacy_guids)].copy()
+    df_not_enrolled = df_merged[~df_merged["CURRENTGUID"].astype(str).isin(advocacy_guids)].copy()
+    df_bio_enrolled = df_bio[df_bio["CURRENTGUID"].astype(str).isin(advocacy_guids)].copy()
+    df_bio_not_enrolled = df_bio[~df_bio["CURRENTGUID"].astype(str).isin(advocacy_guids)].copy()
+    # For downstream charts in non-compare tabs, show all members
+    # (Compare mode renders its own dedicated section)
+elif advocacy_filter == "Enrolled":
+    df_merged = df_merged[df_merged["CURRENTGUID"].astype(str).isin(advocacy_guids)]
+    df_bio = df_bio[df_bio["CURRENTGUID"].astype(str).isin(advocacy_guids)]
+elif advocacy_filter == "Not Enrolled":
+    df_merged = df_merged[~df_merged["CURRENTGUID"].astype(str).isin(advocacy_guids)]
+    df_bio = df_bio[~df_bio["CURRENTGUID"].astype(str).isin(advocacy_guids)]
+# else: "All Members" — no filter applied
 
 if df_merged.empty:
     st.warning("No members match the selected filters.")
@@ -433,6 +509,186 @@ df_merged["PRE_TOTAL"] = df_merged["PRE_MED_PAID"] + df_merged["PRE_RX_PAID"]
 df_merged["PCTILE"] = df_merged["PRE_TOTAL"].rank(pct=True)
 top10 = df_merged[df_merged["PCTILE"] >= 0.90]
 top20 = df_merged[df_merged["PCTILE"] >= 0.80]
+
+# ---------------------------------------------------------------------------
+# Context banner — shows what population is currently displayed
+# ---------------------------------------------------------------------------
+if advocacy_filter == "Enrolled":
+    st.info(
+        f"Showing **{n_glp1:,}** GLP-1 members enrolled in Advocacy Care Plans "
+        f"(out of {n_total_cohort:,} total GLP-1 members)"
+    )
+elif advocacy_filter == "Not Enrolled":
+    st.info(
+        f"Showing **{n_glp1:,}** GLP-1 members NOT enrolled in Advocacy Care Plans "
+        f"(out of {n_total_cohort:,} total GLP-1 members)"
+    )
+elif compare_mode:
+    st.info(
+        f"**Compare Mode:** Enrolled ({n_advocacy_enrolled:,}) vs "
+        f"Not Enrolled ({n_advocacy_not_enrolled:,}) — "
+        f"side-by-side metrics shown below"
+    )
+
+# ---------------------------------------------------------------------------
+# Compare Mode — side-by-side Enrolled vs Not Enrolled
+# ---------------------------------------------------------------------------
+if compare_mode:
+    did_enrolled = compute_did(df_enrolled, df_control)
+    did_not_enrolled = compute_did(df_not_enrolled, df_control)
+
+    st.markdown("---")
+    st.markdown("## Advocacy Enrolled vs Not Enrolled — Key Metrics")
+
+    col_label, col_enrolled, col_not, col_delta = st.columns([2, 2, 2, 2])
+    with col_label:
+        st.markdown("**Metric**")
+    with col_enrolled:
+        st.markdown(f"**Enrolled (n={len(df_enrolled):,})**")
+    with col_not:
+        st.markdown(f"**Not Enrolled (n={len(df_not_enrolled):,})**")
+    with col_delta:
+        st.markdown("**Difference**")
+
+    # Metrics to compare
+    enr_pre_med = df_enrolled["PRE_MED_PAID"].mean()
+    enr_post_med = df_enrolled["POST_MED_PAID"].mean()
+    enr_med_change = enr_post_med - enr_pre_med
+    enr_med_pct = enr_med_change / enr_pre_med * 100 if enr_pre_med > 0 else 0
+
+    not_pre_med = df_not_enrolled["PRE_MED_PAID"].mean()
+    not_post_med = df_not_enrolled["POST_MED_PAID"].mean()
+    not_med_change = not_post_med - not_pre_med
+    not_med_pct = not_med_change / not_pre_med * 100 if not_pre_med > 0 else 0
+
+    enr_pre_rx = df_enrolled["PRE_RX_PAID"].mean()
+    enr_post_rx = df_enrolled["POST_RX_PAID"].mean()
+    not_pre_rx = df_not_enrolled["PRE_RX_PAID"].mean()
+    not_post_rx = df_not_enrolled["POST_RX_PAID"].mean()
+
+    enr_pre_er = df_enrolled["PRE_ER_VISITS"].mean()
+    enr_post_er = df_enrolled["POST_ER_VISITS"].mean()
+    not_pre_er = df_not_enrolled["PRE_ER_VISITS"].mean()
+    not_post_er = df_not_enrolled["POST_ER_VISITS"].mean()
+
+    enr_pre_ip = df_enrolled["PRE_IP_ADMITS"].mean()
+    enr_post_ip = df_enrolled["POST_IP_ADMITS"].mean()
+    not_pre_ip = df_not_enrolled["PRE_IP_ADMITS"].mean()
+    not_post_ip = df_not_enrolled["POST_IP_ADMITS"].mean()
+
+    # Medical cost change
+    col_label, col_enrolled, col_not, col_delta = st.columns([2, 2, 2, 2])
+    with col_label:
+        st.markdown("Medical Cost Change (Pre→Post)")
+    with col_enrolled:
+        st.metric("", f"${enr_med_change:+,.0f}", f"{enr_med_pct:+.1f}%")
+    with col_not:
+        st.metric("", f"${not_med_change:+,.0f}", f"{not_med_pct:+.1f}%")
+    with col_delta:
+        delta = enr_med_pct - not_med_pct
+        st.metric("", f"{delta:+.1f} pp", "Enrolled better" if delta < 0 else "Not Enrolled better")
+
+    # DID estimate
+    col_label, col_enrolled, col_not, col_delta = st.columns([2, 2, 2, 2])
+    with col_label:
+        st.markdown("DID Savings vs Control")
+    with col_enrolled:
+        st.metric("", f"${did_enrolled['attributed_savings']:,.0f}", "per member")
+    with col_not:
+        st.metric("", f"${did_not_enrolled['attributed_savings']:,.0f}", "per member")
+    with col_delta:
+        d = did_enrolled["attributed_savings"] - did_not_enrolled["attributed_savings"]
+        st.metric("", f"${d:+,.0f}", "Enrolled advantage" if d > 0 else "Not Enrolled advantage")
+
+    # Pharmacy cost
+    col_label, col_enrolled, col_not, col_delta = st.columns([2, 2, 2, 2])
+    with col_label:
+        st.markdown("Pharmacy Cost (Post-Period PMPM)")
+    with col_enrolled:
+        st.metric("", f"${enr_post_rx / 12:,.0f}", "per month")
+    with col_not:
+        st.metric("", f"${not_post_rx / 12:,.0f}", "per month")
+    with col_delta:
+        d = enr_post_rx / 12 - not_post_rx / 12
+        st.metric("", f"${d:+,.0f}", "")
+
+    # ER visits per 1000
+    col_label, col_enrolled, col_not, col_delta = st.columns([2, 2, 2, 2])
+    with col_label:
+        st.markdown("ER Visit Change (per member)")
+    with col_enrolled:
+        enr_er_d = enr_post_er - enr_pre_er
+        st.metric("", f"{enr_er_d:+.2f}", f"Pre: {enr_pre_er:.2f} → Post: {enr_post_er:.2f}")
+    with col_not:
+        not_er_d = not_post_er - not_pre_er
+        st.metric("", f"{not_er_d:+.2f}", f"Pre: {not_pre_er:.2f} → Post: {not_post_er:.2f}")
+    with col_delta:
+        st.metric("", f"{enr_er_d - not_er_d:+.2f}", "")
+
+    # IP admits per member
+    col_label, col_enrolled, col_not, col_delta = st.columns([2, 2, 2, 2])
+    with col_label:
+        st.markdown("IP Admissions Change (per member)")
+    with col_enrolled:
+        enr_ip_d = enr_post_ip - enr_pre_ip
+        st.metric("", f"{enr_ip_d:+.3f}", f"Pre: {enr_pre_ip:.3f} → Post: {enr_post_ip:.3f}")
+    with col_not:
+        not_ip_d = not_post_ip - not_pre_ip
+        st.metric("", f"{not_ip_d:+.3f}", f"Pre: {not_pre_ip:.3f} → Post: {not_post_ip:.3f}")
+    with col_delta:
+        st.metric("", f"{enr_ip_d - not_ip_d:+.3f}", "")
+
+    # Visual comparison chart
+    st.markdown("### Medical Cost Trajectory")
+    fig_compare = go.Figure()
+    fig_compare.add_trace(go.Bar(
+        name="Enrolled — Pre", x=["Medical", "Pharmacy"],
+        y=[enr_pre_med, enr_pre_rx], marker_color="#1565c0", opacity=0.6,
+    ))
+    fig_compare.add_trace(go.Bar(
+        name="Enrolled — Post", x=["Medical", "Pharmacy"],
+        y=[enr_post_med, enr_post_rx], marker_color="#1565c0",
+    ))
+    fig_compare.add_trace(go.Bar(
+        name="Not Enrolled — Pre", x=["Medical", "Pharmacy"],
+        y=[not_pre_med, not_pre_rx], marker_color="#e65100", opacity=0.6,
+    ))
+    fig_compare.add_trace(go.Bar(
+        name="Not Enrolled — Post", x=["Medical", "Pharmacy"],
+        y=[not_post_med, not_post_rx], marker_color="#e65100",
+    ))
+    fig_compare.update_layout(
+        barmode="group", height=400,
+        yaxis_title="Average Annual Cost ($)",
+        yaxis_tickprefix="$", yaxis_tickformat=",",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02),
+    )
+    st.plotly_chart(fig_compare, use_container_width=True)
+
+    # Biometric comparison (if data exists for both)
+    if not df_bio_enrolled.empty and not df_bio_not_enrolled.empty:
+        st.markdown("### Biometric Improvement Rates")
+        bio_tests = ["Body Mass Index (BMI)", "Hemoglobin A1C", "Fasting Glucose"]
+        bio_rows = []
+        for test in bio_tests:
+            enr_t = df_bio_enrolled[df_bio_enrolled["TESTNAME"] == test]
+            not_t = df_bio_not_enrolled[df_bio_not_enrolled["TESTNAME"] == test]
+            enr_improved = len(enr_t[enr_t["STATUS_DIRECTION"].isin(["Improved to Goal", "Improved"])])
+            enr_total = len(enr_t)
+            not_improved = len(not_t[not_t["STATUS_DIRECTION"].isin(["Improved to Goal", "Improved"])])
+            not_total = len(not_t)
+            enr_rate = enr_improved / enr_total * 100 if enr_total > 0 else 0
+            not_rate = not_improved / not_total * 100 if not_total > 0 else 0
+            bio_rows.append({
+                "Metric": test,
+                "Enrolled (%)": f"{enr_rate:.1f}% ({enr_improved}/{enr_total})",
+                "Not Enrolled (%)": f"{not_rate:.1f}% ({not_improved}/{not_total})",
+                "Delta (pp)": f"{enr_rate - not_rate:+.1f}",
+            })
+        if bio_rows:
+            st.dataframe(pd.DataFrame(bio_rows), hide_index=True, use_container_width=True)
+
+    st.markdown("---")
 
 
 # ---------------------------------------------------------------------------
@@ -806,7 +1062,7 @@ with tab0:
     if not df_bio.empty:
         for test in ["Body Mass Index (BMI)", "Systolic Blood Pressure", "Fasting Glucose", "Triglycerides"]:
             subset = df_bio[df_bio["TESTNAME"] == test]
-            if len(subset) >= 20:
+            if len(subset) >= 5:
                 at_risk = subset[subset["PRE_STATUS"].str.upper().isin(["RED", "YELLOW"])]
                 reached_goal = at_risk[at_risk["STATUS_DIRECTION"] == "Improved to Goal"]
                 bio_highlights[test] = {
